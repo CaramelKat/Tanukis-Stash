@@ -2,6 +2,7 @@ import Foundation
 import Photos
 import os.log
 import SwiftUI
+import UniformTypeIdentifiers
 
 func determineAuthorizationStatus() -> PHAuthorizationStatus {
     var authorizationStatus = PHAuthorizationStatus.notDetermined
@@ -21,6 +22,22 @@ func ensurePhotoAuthorization(_ completion: @escaping (Bool) -> Void) {
         }
     default:
         completion(false)
+    }
+}
+
+// Saves the raw bytes so animated gifs keep their frames; UIImage would flatten them.
+func writeGifToPhotoAlbum(data: Data, showToast: Binding<Int>) {
+    PHPhotoLibrary.shared().performChanges({
+        let options = PHAssetResourceCreationOptions()
+        options.uniformTypeIdentifier = UTType.gif.identifier
+        PHAssetCreationRequest.forAsset().addResource(with: .photo, data: data, options: options)
+    }) { completed, error in
+        if !completed {
+            os_log("%{public}s %{public}s", log: .default, "Failed to save gif: \(String(describing: error))");
+        }
+        DispatchQueue.main.async {
+            showToast.wrappedValue = completed ? 2 : 1
+        }
     }
 }
 
@@ -165,13 +182,19 @@ private func performSave(post: PostContent, showToast: Binding<Int>) {
     }
 
     // Images and gifs
+    let isGif = ext == "gif"
     guard let urlString = post.file.url, let url = URL(string: urlString) else {
         showToast.wrappedValue = 1 // Failed to save
         return
     }
 
     DispatchQueue.global().async {
-        let image = (try? Data(contentsOf: url)).flatMap { UIImage(data: $0) }
+        let data = try? Data(contentsOf: url)
+        if isGif, let data = data, UIImage(data: data) != nil {
+            writeGifToPhotoAlbum(data: data, showToast: showToast)
+            return
+        }
+        let image = data.flatMap { UIImage(data: $0) }
         DispatchQueue.main.async {
             if let image = image {
                 writeToPhotoAlbum(image: image)
