@@ -9,22 +9,18 @@ func determineAuthorizationStatus() -> PHAuthorizationStatus {
     return authorizationStatus
 }
 
-func requestAuthorization() {
-    PHPhotoLibrary.requestAuthorization(for: .addOnly) { status in
-        switch status {
-        case .authorized:
-            os_log("%{public}s", log: .default, "Authorization granted");
-        case .denied:
-            os_log("%{public}s", log: .default, "Authorization denied");
-        case .restricted:
-            os_log("%{public}s", log: .default, "Authorization restricted");
-        case .notDetermined:
-            os_log("%{public}s", log: .default, "Authorization not determined");
-        case .limited:
-            os_log("%{public}s", log: .default, "Authorization limited");
-        @unknown default:
-            os_log("%{public}s", log: .default, "Unknown authorization status");
+// Calls completion with whether saving is allowed, after prompting if needed.
+func ensurePhotoAuthorization(_ completion: @escaping (Bool) -> Void) {
+    switch determineAuthorizationStatus() {
+    case .authorized, .limited:
+        completion(true)
+    case .notDetermined:
+        PHPhotoLibrary.requestAuthorization(for: .addOnly) { status in
+            os_log("%{public}s %{public}s", log: .default, "Authorization result:", String(describing: status));
+            completion(status == .authorized || status == .limited)
         }
+    default:
+        completion(false)
     }
 }
 
@@ -38,7 +34,7 @@ func getVideoLink(post: PostContent) -> URL? {
         }
         let isWebm = fileType == "webm";
         let isMp4 = fileType == "mp4";
-        
+
         if (isWebm) {
             // Look for a webm alternative
             if(post.sample.alternates != nil && post.sample.alternates!.variants != nil) {
@@ -63,7 +59,7 @@ func downloadVideoLinkAndCreateAsset(_ videoLink: String, showToast: Binding<Int
                 showToast.wrappedValue = 1 // Failed to save
                 os_log("%{public}s %{public}s", log: .default, "URL is invalid", videoLink);
             }
-            return 
+            return
         }
 
         guard let documentsDirectoryURL = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first else { 
@@ -71,7 +67,7 @@ func downloadVideoLinkAndCreateAsset(_ videoLink: String, showToast: Binding<Int
                 showToast.wrappedValue = 1 // Failed to save
                 os_log("%{public}s", log: .default, "Documents directory URL is invalid");
             }
-            return 
+            return
         }
 
         // set up your download task
@@ -111,15 +107,6 @@ func downloadVideoLinkAndCreateAsset(_ videoLink: String, showToast: Binding<Int
             // move the downloaded file to the destination url
             os_log("%{public}s %{public}s", log: .default, "Moving downloaded file to destination URL");
             try FileManager.default.moveItem(at: location, to: destinationURL)
-            let authorizationStatus = determineAuthorizationStatus()
-            if (authorizationStatus != .authorized) {
-                requestAuthorization()
-                Task { @MainActor in
-                    showToast.wrappedValue = 3 // Not authorized
-                    os_log("%{public}s %{public}s", log: .default, "Not authorized to save to photo library");
-                }
-                return
-            }
             PHPhotoLibrary.shared().performChanges({
                 PHAssetChangeRequest.creationRequestForAssetFromVideo(atFileURL: destinationURL)}) { completed, error in
                     if completed {
@@ -127,14 +114,12 @@ func downloadVideoLinkAndCreateAsset(_ videoLink: String, showToast: Binding<Int
                         Task { @MainActor in
                             showToast.wrappedValue = 2 // Success
                         }
-                        
                     } else {
                         print(error as Any)
                         os_log("%{public}s %{public}s", log: .default, "Failed to save video to photo library: \(String(describing: error))");
                         Task { @MainActor in
                             showToast.wrappedValue = 1 // Failed to save
                         }
-                        
                     }
                     do {
                         try FileManager.default.removeItem(at: destinationURL) // Clean up the temporary file
@@ -157,77 +142,43 @@ func downloadVideoLinkAndCreateAsset(_ videoLink: String, showToast: Binding<Int
 }
 
 func saveFile(post: PostContent, showToast: Binding<Int>) {
-    let authorizationStatus = determineAuthorizationStatus()
-    if (authorizationStatus != .authorized) {
-        requestAuthorization()
-        Task { @MainActor in
-            showToast.wrappedValue = 3 // Not authorized
-        }
-        return
-    }
-    if (String(post.file.ext) == "gif") {
-        let urlString = post.file.url
-        
-        let url = URL(string: urlString!)
-        
-        DispatchQueue.global().async {
-            let data = try? Data(contentsOf: url!) //make sure your image in this url does exist, otherwise unwrap in a if let check / try-catch
-            
-            DispatchQueue.main.async {
-                let image = UIImage(data: data!)
-                if(image != nil) {
-                    writeToPhotoAlbum(image: image!);
-                    showToast.wrappedValue = 2 // Success
-                }
-                else {
-                    showToast.wrappedValue = 1 // Failed to save
-                }
+    ensurePhotoAuthorization { granted in
+        DispatchQueue.main.async {
+            if !granted {
+                showToast.wrappedValue = 3 // Not authorized
+                return
             }
+            performSave(post: post, showToast: showToast)
         }
     }
-    else if (String(post.file.ext) == "webm") {
-        let videoLink = getVideoLink(post: post);
-        if (videoLink != nil) {
-            Task.init {
-                downloadVideoLinkAndCreateAsset(videoLink!.absoluteString, showToast: showToast);
-            }
+}
+
+private func performSave(post: PostContent, showToast: Binding<Int>) {
+    let ext = String(post.file.ext)
+    if ["webm", "mp4"].contains(ext) {
+        if let videoLink = getVideoLink(post: post) {
+            downloadVideoLinkAndCreateAsset(videoLink.absoluteString, showToast: showToast)
         } else {
             showToast.wrappedValue = 1 // Failed to save
         }
+        return
     }
-    else if (!["gif", "webm", "mp4"].contains(String(post.file.ext))) {
-        let urlString = post.file.url
-        
-        let url = URL(string: urlString ?? "");
 
-        if (url == nil) {
-            Task { @MainActor in
+    // Images and gifs
+    guard let urlString = post.file.url, let url = URL(string: urlString) else {
+        showToast.wrappedValue = 1 // Failed to save
+        return
+    }
+
+    DispatchQueue.global().async {
+        let image = (try? Data(contentsOf: url)).flatMap { UIImage(data: $0) }
+        DispatchQueue.main.async {
+            if let image = image {
+                writeToPhotoAlbum(image: image)
+                showToast.wrappedValue = 2 // Success
+            } else {
                 showToast.wrappedValue = 1 // Failed to save
             }
-            return
-        }
-
-        DispatchQueue.global().async {
-            let data = try? Data(contentsOf: url!)
-            if data == nil {
-                DispatchQueue.main.async {
-                    showToast.wrappedValue = 1 // Failed to save
-                }
-                return
-            }
-            DispatchQueue.main.async {
-                let image = UIImage(data: data!)
-                if(image != nil) {
-                    writeToPhotoAlbum(image: image!)
-                    showToast.wrappedValue = 2 // Success
-                }
-            }
-        }
-    }
-    else {
-        // Unsupported file type
-        Task { @MainActor in
-            showToast.wrappedValue = 1 // Failed to save
         }
     }
 }

@@ -90,6 +90,7 @@ struct PostView: View {
     @Environment(\.dismiss) private var dismiss;
 
     @State private var displayToastType = 0;
+    @State private var showPhotoAccessAlert = false;
     @State private var dismissOffset: CGFloat = 0;
     @State private var dismissOpacity: Double = 1;
 
@@ -178,19 +179,23 @@ struct PostView: View {
                     }
                 })
             })
-            /*.alert(isPresented: Binding<Bool>(get: { displayToastType == 3 }, set: { _ in })) {
-                Alert(
-                    title: Text("Permission Denied"),
-                    message: Text("You have denied access to the photo library. Please enable access in your settings if you want to use this feature."),
-                    dismissButton: .default(Text("OK")) {
-                        // Action to open the app settings
-                        if let settingsURL = URL(string: UIApplication.openSettingsURLString),
-                           UIApplication.shared.canOpenURL(settingsURL) {
-                            UIApplication.shared.open(settingsURL)
-                        }
+            .onChange(of: displayToastType) { _, newValue in
+                // iOS only prompts once, so after a denial the user must use Settings
+                if newValue == 3 {
+                    displayToastType = 0
+                    showPhotoAccessAlert = true
+                }
+            }
+            .alert("Photo Library Access Needed", isPresented: $showPhotoAccessAlert) {
+                Button("Open Settings") {
+                    if let url = URL(string: UIApplication.openSettingsURLString) {
+                        UIApplication.shared.open(url)
                     }
-                )
-            }*/
+                }
+                Button("Cancel", role: .cancel) {}
+            } message: {
+                Text("Access to your photo library was denied. Enable it in Settings to save media.")
+            }
         }
         .toolbar {
             ToolbarItem(placement: .topBarLeading) {
