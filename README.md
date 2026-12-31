@@ -8,6 +8,13 @@ The worlds first e621 client for iOS, iPadOS, and macOS built with SwiftUI
 
 [Get the Latest Release Here](https://github.com/caramelkat/tanukis-stash/releases/latest)
 
+<a href="https://altstore.jemsoftware.dev/redirect.html">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset=".github/assets/DownloadBadge_dark.png">
+    <img alt="Download on AltStore" src=".github/assets/DownloadBadge_light.png" height="50">
+  </picture>
+</a>
+
 Pushing a tag beginning with `v` builds an iOS release IPA and publishes it to GitHub Releases.
 The IPA is unsigned and must be signed with your own provisioning profile before installation.
 

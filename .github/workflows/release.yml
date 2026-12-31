@@ -2,9 +2,21 @@ name: Build iOS app
 
 on:
   pull_request:
+    paths:
+      - Sources/**
+      - Resources/**
+      - Package.swift
+      - Package.resolved
+      - xtool.yml
   push:
     branches:
       - main
+    paths:
+      - Sources/**
+      - Resources/**
+      - Package.swift
+      - Package.resolved
+      - xtool.yml
 
 permissions:
   contents: write
@@ -55,3 +67,11 @@ jobs:
           tag="v${{ steps.version.outputs.version }}"
           gh release create "$tag" dist/Tanukis-Stash-unsigned.ipa \
             --target "$GITHUB_SHA" --generate-notes
+
+      - uses: peter-evans/repository-dispatch@v4
+        if: github.event_name == 'push'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        with:
+          repository: CaramelKat/Altstore-Repo
+          event-type: trigger-workflow
