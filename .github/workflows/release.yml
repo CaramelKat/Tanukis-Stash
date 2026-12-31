@@ -2,9 +2,21 @@ name: Build iOS app
 
 on:
   pull_request:
+    paths:
+      - Sources/**
+      - Resources/**
+      - Package.swift
+      - Package.resolved
+      - xtool.yml
   push:
     branches:
       - main
+    paths:
+      - Sources/**
+      - Resources/**
+      - Package.swift
+      - Package.resolved
+      - xtool.yml
 
 permissions:
   contents: write
